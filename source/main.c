@@ -95,10 +95,16 @@ static int g_cur_tile = 0;
 static int g_cur_color = 3;
 static int g_px = 0, g_py = 0;
 
-/* ---- MapFab-style Level Editor (32x30 NES nametable) ---- */
+/* ---- MapFab Full Level Editor (8 screens, 32x30, attributes, collision, flood fill) ---- */
 #define MAP_W 32
 #define MAP_H 30
-static uint8_t g_map[MAP_H][MAP_W];
+#define NUM_SCREENS 8
+static uint8_t g_map[NUM_SCREENS][MAP_H][MAP_W];
+static uint8_t g_solid[NUM_SCREENS][MAP_H][MAP_W];
+static uint8_t g_attr[NUM_SCREENS][MAP_H][MAP_W];
+static int g_cur_screen = 0;
+static int g_cur_attr = 0;
+static int g_map_tool = 0; /* 0 = Pencil, 1 = Fill, 2 = Solid */
 static int g_mx = 0, g_my = 0;
 
 /* ---- Examples Browser ---- */
@@ -255,20 +261,94 @@ static void export_chr_and_map(void) {
         }
         fclose(fc);
     }
-    /* Export MapFab-ready .fab tilemap */
+    /* Save binary .mapfab */
+    char mfb_p[600];
+    snprintf(mfb_p, sizeof(mfb_p), "%s/level.mapfab", g_proj_dir);
+    FILE *fbm = fopen(mfb_p, "wb");
+    if (fbm) {
+        fwrite(g_map, 1, sizeof(g_map), fbm);
+        fwrite(g_solid, 1, sizeof(g_solid), fbm);
+        fwrite(g_attr, 1, sizeof(g_attr), fbm);
+        fclose(fbm);
+    }
+    /* Export MapFab-ready .fab tilemap + collision */
     FILE *fm = fopen(map_p, "w");
     if (fm) {
-        fprintf(fm, "data /map\n    [] level_tiles\n");
-        for (int y = 0; y < MAP_H; y++) {
-            fprintf(fm, "        (");
-            for (int x = 0; x < MAP_W; x++) {
-                fprintf(fm, "%d%s", g_map[y][x], (x + 1 < MAP_W) ? ", " : "");
+        for (int s = 0; s < NUM_SCREENS; s++) {
+            fprintf(fm, "data /map\n    [] level_tiles_%d\n", s);
+            for (int y = 0; y < MAP_H; y++) {
+                fprintf(fm, "        (");
+                for (int x = 0; x < MAP_W; x++) {
+                    fprintf(fm, "%d%s", g_map[s][y][x], (x + 1 < MAP_W) ? ", " : "");
+                }
+                fprintf(fm, ")\n");
             }
-            fprintf(fm, ")\n");
+            fprintf(fm, "data /map\n    [] level_solid_%d\n", s);
+            for (int y = 0; y < MAP_H; y++) {
+                fprintf(fm, "        (");
+                for (int x = 0; x < MAP_W; x++) {
+                    fprintf(fm, "%d%s", g_solid[s][y][x], (x + 1 < MAP_W) ? ", " : "");
+                }
+                fprintf(fm, ")\n");
+            }
         }
         fclose(fm);
     }
-    snprintf(g_status, sizeof(g_status), "Saved tiles.chr & level_map.fab to %s", g_proj_dir);
+    snprintf(g_status, sizeof(g_status), "Saved MapFab + .chr to %s", g_proj_dir);
+}
+
+static void map_flood_fill(int s, int sx, int sy, uint8_t target, uint8_t rep) {
+    if (target == rep) return;
+    static int qx[MAP_W * MAP_H], qy[MAP_W * MAP_H];
+    int head = 0, tail = 0;
+    qx[tail] = sx; qy[tail] = sy; tail++;
+    while (head < tail) {
+        int x = qx[head], y = qy[head]; head++;
+        if (x < 0 || x >= MAP_W || y < 0 || y >= MAP_H) continue;
+        if (g_map[s][y][x] != target) continue;
+        g_map[s][y][x] = rep;
+        g_attr[s][y][x] = (uint8_t)g_cur_attr;
+        if (tail + 4 < MAP_W * MAP_H) {
+            qx[tail] = x + 1; qy[tail++] = y;
+            qx[tail] = x - 1; qy[tail++] = y;
+            qx[tail] = x;     qy[tail++] = y + 1;
+            qx[tail] = x;     qy[tail++] = y - 1;
+        }
+    }
+}
+
+static bool find_cfg_in_dir(const char *dir, char *out, size_t out_sz) {
+    DIR *d = opendir(dir);
+    if (!d) return false;
+    struct dirent *e;
+    bool found = false;
+    while ((e = readdir(d)) != NULL) {
+        size_t l = strlen(e->d_name);
+        if (l > 4 && strcasecmp(e->d_name + l - 4, ".cfg") == 0) {
+            snprintf(out, out_sz, "%s/%s", dir, e->d_name);
+            found = true;
+            break;
+        }
+    }
+    closedir(d);
+    return found;
+}
+
+static void compile_and_run_project(Framebuffer *fb) {
+    if (g_code_dirty) save_code_file();
+    char cfg[600] = {0};
+    if (!find_cfg_in_dir(g_proj_dir, cfg, sizeof(cfg)) && !find_cfg_in_dir(g_cur_dir, cfg, sizeof(cfg))) {
+        snprintf(g_status, sizeof(g_status), "No .cfg found in %s", g_proj_dir);
+        return;
+    }
+    draw_loading_frame(fb, cfg, 1);
+    char nes_out[512] = {0}, err[256] = {0};
+    if (nesfab_compile_cfg(cfg, nes_out, sizeof(nes_out), err, sizeof(err))) {
+        snprintf(g_status, sizeof(g_status), "Compiled %s!", nes_out);
+        if (nes_emu_load(nes_out)) g_emu_running = true;
+    } else {
+        snprintf(g_status, sizeof(g_status), "Compile err: %.100s", err);
+    }
 }
 
 static void create_new_project(const char *name) {
@@ -486,6 +566,8 @@ int main(int argc, char *argv[]) {
                 refresh_dir(g_cur_dir, g_files, &g_file_count, MAX_FILES);
                 if (g_file_sel >= g_file_count && g_file_sel > 0) g_file_sel--;
             }
+            if (kDown & HidNpadButton_ZR) compile_and_run_project(&fb);
+            if (tap && ty >= 66 && ty < 108 && tx >= 1020) compile_and_run_project(&fb);
             if (tap && ty >= 110 && ty < 640 && g_file_count > 0) {
                 int idx = g_file_scroll + (ty - 110) / 40;
                 if (idx >= 0 && idx < g_file_count) g_file_sel = idx;
@@ -508,6 +590,8 @@ int main(int argc, char *argv[]) {
                 g_line_count++; g_line_sel++; g_code_dirty = true;
             }
             if (kDown & HidNpadButton_Y) save_code_file();
+            if (kDown & HidNpadButton_ZR) compile_and_run_project(&fb);
+            if (tap && ty >= 66 && ty < 108 && tx >= 1020) compile_and_run_project(&fb);
             if (tap && ty >= 110 && ty < 640) {
                 int idx = g_line_scroll + (ty - 110) / 30;
                 if (idx >= 0 && idx < g_line_count) {
@@ -550,18 +634,34 @@ int main(int argc, char *argv[]) {
             if (kDown & HidNpadButton_AnyRight) g_mx = (g_mx + 1) % MAP_W;
             if (kDown & HidNpadButton_AnyUp)    g_my = (g_my + MAP_H - 1) % MAP_H;
             if (kDown & HidNpadButton_AnyDown)  g_my = (g_my + 1) % MAP_H;
-            if (kDown & HidNpadButton_A) g_map[g_my][g_mx] = (uint8_t)g_cur_tile;
-            if (kDown & HidNpadButton_B) g_map[g_my][g_mx] = 0;
+            if (kDown & HidNpadButton_A) {
+                if (g_map_tool == 1) map_flood_fill(g_cur_screen, g_mx, g_my, g_map[g_cur_screen][g_my][g_mx], (uint8_t)g_cur_tile);
+                else if (g_map_tool == 2) g_solid[g_cur_screen][g_my][g_mx] ^= 1;
+                else { g_map[g_cur_screen][g_my][g_mx] = (uint8_t)g_cur_tile; g_attr[g_cur_screen][g_my][g_mx] = (uint8_t)g_cur_attr; }
+            }
+            if (kDown & HidNpadButton_B) { g_map[g_cur_screen][g_my][g_mx] = 0; g_solid[g_cur_screen][g_my][g_mx] = 0; }
+            if (kDown & HidNpadButton_X) g_map_tool = (g_map_tool + 1) % 3;
             if (kDown & HidNpadButton_ZL) g_cur_tile = (g_cur_tile + NUM_TILES - 1) % NUM_TILES;
             if (kDown & HidNpadButton_ZR) g_cur_tile = (g_cur_tile + 1) % NUM_TILES;
             if (kDown & HidNpadButton_Y) export_chr_and_map();
             if (held_touch && tx >= 80 && tx < 80 + MAP_W * 18 && ty >= 96 && ty < 96 + MAP_H * 18) {
                 g_mx = (tx - 80) / 18;
                 g_my = (ty - 96) / 18;
-                g_map[g_my][g_mx] = (uint8_t)g_cur_tile;
+                if (g_map_tool == 1 && tap) map_flood_fill(g_cur_screen, g_mx, g_my, g_map[g_cur_screen][g_my][g_mx], (uint8_t)g_cur_tile);
+                else if (g_map_tool == 2 && tap) g_solid[g_cur_screen][g_my][g_mx] ^= 1;
+                else if (g_map_tool == 0) { g_map[g_cur_screen][g_my][g_mx] = (uint8_t)g_cur_tile; g_attr[g_cur_screen][g_my][g_mx] = (uint8_t)g_cur_attr; }
             } else if (tap && tx >= 700 && tx < 700 + 8 * 48 && ty >= 120 && ty < 120 + 8 * 48) {
                 int gx = (tx - 700) / 48, gy = (ty - 120) / 48;
                 g_cur_tile = gy * 8 + gx;
+            } else if (tap && ty >= 520 && ty < 570 && tx >= 700) {
+                if (tx < 820) g_map_tool = 0;
+                else if (tx < 940) g_map_tool = 1;
+                else if (tx < 1060) g_map_tool = 2;
+                else export_chr_and_map();
+            } else if (tap && ty >= 580 && ty < 630 && tx >= 700) {
+                if (tx < 840) g_cur_screen = (g_cur_screen + NUM_SCREENS - 1) % NUM_SCREENS;
+                else if (tx < 980) g_cur_screen = (g_cur_screen + 1) % NUM_SCREENS;
+                else g_cur_attr = (g_cur_attr + 1) % 4;
             }
         } else if (tab == TAB_EXAMPLES) {
             if (kDown & HidNpadButton_AnyUp && g_ex_count > 0) g_ex_sel = (g_ex_sel + g_ex_count - 1) % g_ex_count;
@@ -625,6 +725,8 @@ int main(int argc, char *argv[]) {
 
         if (tab == TAB_FILES) {
             font_draw(&cv, 28, 76, g_cur_dir, 20, RGBA8(255, 200, 80, 255));
+            canvas_rect(&cv, 1020, 68, 236, 36, RGBA8(40, 150, 90, 255));
+            font_draw(&cv, 1044, 76, "Compile & Run (ZR)", 18, RGBA8(255, 255, 255, 255));
             for (int i = 0; i < 13 && g_file_scroll + i < g_file_count; i++) {
                 int idx = g_file_scroll + i;
                 int ry = 110 + i * 40;
@@ -637,6 +739,8 @@ int main(int argc, char *argv[]) {
             char hdr[160];
             snprintf(hdr, sizeof(hdr), "%s %s", g_open_file, g_code_dirty ? "[Modified]" : "");
             font_draw(&cv, 28, 76, hdr, 18, RGBA8(255, 200, 80, 255));
+            canvas_rect(&cv, 1020, 68, 236, 36, RGBA8(40, 150, 90, 255));
+            font_draw(&cv, 1044, 76, "Compile & Run (ZR)", 18, RGBA8(255, 255, 255, 255));
             for (int i = 0; i < 17 && g_line_scroll + i < g_line_count; i++) {
                 int idx = g_line_scroll + i;
                 int ry = 110 + i * 30;
@@ -673,11 +777,17 @@ int main(int argc, char *argv[]) {
         } else if (tab == TAB_MAP) {
             for (int y = 0; y < MAP_H; y++) {
                 for (int x = 0; x < MAP_W; x++) {
-                    uint8_t t = g_map[y][x] % NUM_TILES;
+                    uint8_t t = g_map[g_cur_screen][y][x] % NUM_TILES;
+                    uint8_t a = g_attr[g_cur_screen][y][x] & 3;
                     for (int py = 0; py < 8; py++) {
                         for (int px = 0; px < 8; px++) {
-                            canvas_rect(&cv, 80 + x * 18 + px * 2, 96 + y * 18 + py * 2, 2, 2, NES_PAL[g_pal_idx[g_chr[t][py][px] & 3]]);
+                            uint8_t ci = g_chr[t][py][px] & 3;
+                            uint32_t col = NES_PAL[(g_pal_idx[ci] + a) & 15];
+                            canvas_rect(&cv, 80 + x * 18 + px * 2, 96 + y * 18 + py * 2, 2, 2, col);
                         }
+                    }
+                    if (g_solid[g_cur_screen][y][x]) {
+                        canvas_rect_outline(&cv, 80 + x * 18, 96 + y * 18, 17, 17, 1, RGBA8(255, 70, 70, 255));
                     }
                 }
             }
@@ -691,7 +801,27 @@ int main(int argc, char *argv[]) {
                 }
                 if (t == g_cur_tile) canvas_rect_outline(&cv, tx0 - 2, ty0 - 2, 44, 44, 2, RGBA8(80, 200, 255, 255));
             }
-            font_draw(&cv, 28, 676, "MapFab Level Editor | Touch/A: Place Tile  B: Erase  Y: Export  L/R: Tab", 18, RGBA8(140, 155, 185, 255));
+            /* MapFab Tool Buttons */
+            canvas_rect(&cv, 700, 520, 110, 44, g_map_tool == 0 ? RGBA8(50, 120, 200, 255) : RGBA8(36, 42, 58, 255));
+            font_draw(&cv, 724, 532, "Pencil", 18, RGBA8(255, 255, 255, 255));
+            canvas_rect(&cv, 820, 520, 110, 44, g_map_tool == 1 ? RGBA8(50, 120, 200, 255) : RGBA8(36, 42, 58, 255));
+            font_draw(&cv, 854, 532, "Fill", 18, RGBA8(255, 255, 255, 255));
+            canvas_rect(&cv, 940, 520, 110, 44, g_map_tool == 2 ? RGBA8(200, 65, 65, 255) : RGBA8(36, 42, 58, 255));
+            font_draw(&cv, 968, 532, "Solid", 18, RGBA8(255, 255, 255, 255));
+            canvas_rect(&cv, 1060, 520, 120, 44, RGBA8(40, 150, 90, 255));
+            font_draw(&cv, 1086, 532, "Save", 18, RGBA8(255, 255, 255, 255));
+
+            char scr_lbl[32], attr_lbl[32];
+            snprintf(scr_lbl, sizeof(scr_lbl), "Scr %d <", g_cur_screen);
+            canvas_rect(&cv, 700, 580, 130, 44, RGBA8(36, 42, 58, 255));
+            font_draw(&cv, 724, 592, scr_lbl, 18, RGBA8(255, 200, 80, 255));
+            canvas_rect(&cv, 840, 580, 130, 44, RGBA8(36, 42, 58, 255));
+            font_draw(&cv, 868, 592, "Scr +", 18, RGBA8(255, 200, 80, 255));
+            snprintf(attr_lbl, sizeof(attr_lbl), "Pal %d", g_cur_attr);
+            canvas_rect(&cv, 980, 580, 120, 44, RGBA8(36, 42, 58, 255));
+            font_draw(&cv, 1012, 592, attr_lbl, 18, RGBA8(80, 200, 255, 255));
+
+            font_draw(&cv, 28, 676, "MapFab | X: Tool (Pencil/Fill/Solid)  Y: Save .mapfab/.fab  ZL/ZR: Tile", 18, RGBA8(140, 155, 185, 255));
         } else if (tab == TAB_EXAMPLES) {
             font_draw(&cv, 28, 76, "Bundled NESFab Examples (romfs:/examples) - Press A to copy to sdmc:/nesfab/", 18, RGBA8(255, 200, 80, 255));
             for (int i = 0; i < 13 && g_ex_scroll + i < g_ex_count; i++) {
