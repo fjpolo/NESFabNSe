@@ -567,7 +567,7 @@ int main(int argc, char *argv[]) {
                 if (g_file_sel >= g_file_count && g_file_sel > 0) g_file_sel--;
             }
             if (kDown & HidNpadButton_ZR) compile_and_run_project(&fb);
-            if (tap && ty >= 66 && ty < 108 && tx >= 1020) compile_and_run_project(&fb);
+            if (tap && ty >= 64 && ty < 112 && tx >= 1000) compile_and_run_project(&fb);
             if (tap && ty >= 110 && ty < 640 && g_file_count > 0) {
                 int idx = g_file_scroll + (ty - 110) / 40;
                 if (idx >= 0 && idx < g_file_count) g_file_sel = idx;
@@ -591,7 +591,7 @@ int main(int argc, char *argv[]) {
             }
             if (kDown & HidNpadButton_Y) save_code_file();
             if (kDown & HidNpadButton_ZR) compile_and_run_project(&fb);
-            if (tap && ty >= 66 && ty < 108 && tx >= 1020) compile_and_run_project(&fb);
+            if (tap && ty >= 64 && ty < 112 && tx >= 1000) compile_and_run_project(&fb);
             if (tap && ty >= 110 && ty < 640) {
                 int idx = g_line_scroll + (ty - 110) / 30;
                 if (idx >= 0 && idx < g_line_count) {
@@ -616,6 +616,7 @@ int main(int argc, char *argv[]) {
             if (kDown & HidNpadButton_Y) export_chr_and_map();
             if (kDown & HidNpadButton_ZL) g_cur_tile = (g_cur_tile + NUM_TILES - 1) % NUM_TILES;
             if (kDown & HidNpadButton_ZR) g_cur_tile = (g_cur_tile + 1) % NUM_TILES;
+            if (tap && ty >= 64 && ty < 112 && tx >= 1000) compile_and_run_project(&fb);
             if (held_touch) {
                 /* 8x8 pixel canvas at (60, 120), 56px per pixel */
                 if (tx >= 60 && tx < 60 + 8 * 56 && ty >= 120 && ty < 120 + 8 * 56) {
@@ -644,6 +645,7 @@ int main(int argc, char *argv[]) {
             if (kDown & HidNpadButton_ZL) g_cur_tile = (g_cur_tile + NUM_TILES - 1) % NUM_TILES;
             if (kDown & HidNpadButton_ZR) g_cur_tile = (g_cur_tile + 1) % NUM_TILES;
             if (kDown & HidNpadButton_Y) export_chr_and_map();
+            if (tap && ty >= 64 && ty < 112 && tx >= 1000) compile_and_run_project(&fb);
             if (held_touch && tx >= 80 && tx < 80 + MAP_W * 18 && ty >= 96 && ty < 96 + MAP_H * 18) {
                 g_mx = (tx - 80) / 18;
                 g_my = (ty - 96) / 18;
@@ -752,6 +754,8 @@ int main(int argc, char *argv[]) {
             }
             font_draw(&cv, 28, 676, "A/Tap: Edit Line (Keyboard)  X: Insert Line  Y: Save File  L/R: Tab", 18, RGBA8(140, 155, 185, 255));
         } else if (tab == TAB_CHR) {
+            canvas_rect(&cv, 1020, 68, 236, 36, RGBA8(40, 150, 90, 255));
+            font_draw(&cv, 1044, 76, "Compile & Run", 18, RGBA8(255, 255, 255, 255));
             for (int y = 0; y < 8; y++) {
                 for (int x = 0; x < 8; x++) {
                     uint32_t col = NES_PAL[g_pal_idx[g_chr[g_cur_tile][y][x] & 3]];
@@ -775,6 +779,8 @@ int main(int argc, char *argv[]) {
             }
             font_draw(&cv, 28, 676, "Touch/A: Paint  X: Color  ZL/ZR: Tile  Y: Export .chr & .fab  L/R: Tab", 18, RGBA8(140, 155, 185, 255));
         } else if (tab == TAB_MAP) {
+            canvas_rect(&cv, 1020, 68, 236, 36, RGBA8(40, 150, 90, 255));
+            font_draw(&cv, 1044, 76, "Compile & Run", 18, RGBA8(255, 255, 255, 255));
             for (int y = 0; y < MAP_H; y++) {
                 for (int x = 0; x < MAP_W; x++) {
                     uint8_t t = g_map[g_cur_screen][y][x] % NUM_TILES;
