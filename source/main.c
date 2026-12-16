@@ -1,6 +1,7 @@
 #include "font.h"
 #include "nes_wrapper.h"
 #include "nesfab_api.h"
+#include "mapfab_io.h"
 #include <switch.h>
 #include <dirent.h>
 #include <malloc.h>
@@ -261,6 +262,17 @@ static void export_chr_and_map(void) {
         }
         fclose(fc);
     }
+    /* Save MapFab JSON format */
+    char mfj_p[600];
+    snprintf(mfj_p, sizeof(mfj_p), "%s/level.mapfab.json", g_proj_dir);
+    MapFabProject mp;
+    memset(&mp, 0, sizeof(mp));
+    mp.num_levels = NUM_SCREENS;
+    memcpy(mp.tiles, g_map, sizeof(g_map));
+    memcpy(mp.solid, g_solid, sizeof(g_solid));
+    memcpy(mp.attr, g_attr, sizeof(g_attr));
+    mapfab_save_json(mfj_p, &mp, "tiles.chr");
+
     /* Save binary .mapfab */
     char mfb_p[600];
     snprintf(mfb_p, sizeof(mfb_p), "%s/level.mapfab", g_proj_dir);
@@ -527,6 +539,19 @@ int main(int argc, char *argv[]) {
                     if (fl > 4 && strcasecmp(full + fl - 4, ".nes") == 0) {
                         if (nes_emu_load(full)) g_emu_running = true;
                         else snprintf(g_status, sizeof(g_status), "Failed to load %s", full);
+                    } else if (fl > 7 && strcasecmp(full + fl - 7, ".mapfab") == 0) {
+                        MapFabProject mp;
+                        if (mapfab_load_file(full, &mp)) {
+                            memcpy(g_map, mp.tiles, sizeof(g_map));
+                            memcpy(g_solid, mp.solid, sizeof(g_solid));
+                            memcpy(g_attr, mp.attr, sizeof(g_attr));
+                            if (mp.has_chr) memcpy(g_chr, mp.chr, sizeof(g_chr));
+                            g_cur_screen = 0;
+                            snprintf(g_status, sizeof(g_status), "Loaded %s (%d levels)", g_files[g_file_sel].name, mp.num_levels);
+                            tab = TAB_MAP;
+                        } else {
+                            snprintf(g_status, sizeof(g_status), "Failed to load %s", g_files[g_file_sel].name);
+                        }
                     } else if (fl > 4 && strcasecmp(full + fl - 4, ".cfg") == 0) {
                         char nes_out[512] = {0}, err[256] = {0};
                         draw_loading_frame(&fb, g_files[g_file_sel].name, 1);
