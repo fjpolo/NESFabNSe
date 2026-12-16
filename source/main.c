@@ -161,7 +161,29 @@ static void copy_file_raw(const char *src, const char *dst) {
     fclose(fo);
 }
 
-static void copy_dir_rec(const char *src, const char *dst) {
+static void draw_loading_frame(Framebuffer *fb, const char *item, int tick) {
+    uint32_t stride_bytes = 0;
+    uint32_t *ptr = (uint32_t *)framebufferBegin(fb, &stride_bytes);
+    Canvas cv = {1280, 720, (int)(stride_bytes / 4), ptr, 0};
+    canvas_clear(&cv, RGBA8(16, 18, 24, 255));
+    canvas_rect(&cv, 340, 250, 600, 200, RGBA8(28, 32, 44, 255));
+    canvas_rect_outline(&cv, 340, 250, 600, 200, 3, RGBA8(80, 200, 255, 255));
+
+    static const char *dots[4] = {"LOADING", "LOADING.", "LOADING..", "LOADING..."};
+    font_draw(&cv, 540, 285, dots[tick & 3], 30, RGBA8(80, 200, 255, 255));
+    if (item && item[0]) {
+        char msg[80];
+        snprintf(msg, sizeof(msg), "%.50s", item);
+        font_draw(&cv, 380, 340, msg, 18, RGBA8(220, 228, 245, 255));
+    }
+    /* Animated progress bar */
+    canvas_rect(&cv, 380, 388, 520, 24, RGBA8(18, 20, 28, 255));
+    int bx = (tick * 48) % 420;
+    canvas_rect(&cv, 380 + bx, 388, 100, 24, RGBA8(80, 200, 255, 255));
+    framebufferEnd(fb);
+}
+
+static void copy_dir_rec(const char *src, const char *dst, Framebuffer *fb, int *tick) {
     mkdir(dst, 0777);
     DIR *d = opendir(src);
     if (!d) return;
@@ -173,7 +195,8 @@ static void copy_dir_rec(const char *src, const char *dst) {
         snprintf(t, sizeof(t), "%s/%s", dst, e->d_name);
         struct stat st;
         if (stat(s, &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) copy_dir_rec(s, t);
+        if (fb) draw_loading_frame(fb, e->d_name, (*tick)++);
+        if (S_ISDIR(st.st_mode)) copy_dir_rec(s, t, fb, tick);
         else copy_file_raw(s, t);
     }
     closedir(d);
@@ -501,7 +524,9 @@ int main(int argc, char *argv[]) {
                 snprintf(s, sizeof(s), "romfs:/examples/%s", g_ex[g_ex_sel].name);
                 snprintf(d, sizeof(d), "sdmc:/nesfab/%s", g_ex[g_ex_sel].name);
                 if (g_ex[g_ex_sel].is_dir) {
-                    copy_dir_rec(s, d);
+                    int tick = 0;
+                    draw_loading_frame(&fb, g_ex[g_ex_sel].name, tick++);
+                    copy_dir_rec(s, d, &fb, &tick);
                     snprintf(g_cur_dir, sizeof(g_cur_dir), "%s", d);
                     refresh_dir(g_cur_dir, g_files, &g_file_count, MAX_FILES);
                     g_file_sel = 0;
