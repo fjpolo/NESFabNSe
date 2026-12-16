@@ -1,5 +1,6 @@
 #include "font.h"
 #include "nes_wrapper.h"
+#include "nesfab_api.h"
 #include <switch.h>
 #include <dirent.h>
 #include <malloc.h>
@@ -70,6 +71,7 @@ typedef struct {
 } FileItem;
 
 static char g_cur_dir[512] = "sdmc:/nesfab";
+static char g_proj_dir[512] = "sdmc:/nesfab";
 static FileItem g_files[MAX_FILES];
 static int g_file_count = 0;
 static int g_file_sel = 0;
@@ -232,9 +234,12 @@ static void save_code_file(void) {
 }
 
 static void export_chr_and_map(void) {
-    mkdir("sdmc:/nesfab", 0777);
+    mkdir(g_proj_dir, 0777);
+    char chr_p[600], map_p[600];
+    snprintf(chr_p, sizeof(chr_p), "%s/tiles.chr", g_proj_dir);
+    snprintf(map_p, sizeof(map_p), "%s/level_map.fab", g_proj_dir);
     /* Export 1KB CHR (64 tiles * 16 bytes) */
-    FILE *fc = fopen("sdmc:/nesfab/tiles.chr", "wb");
+    FILE *fc = fopen(chr_p, "wb");
     if (fc) {
         for (int t = 0; t < NUM_TILES; t++) {
             uint8_t plane0[8] = {0}, plane1[8] = {0};
@@ -251,7 +256,7 @@ static void export_chr_and_map(void) {
         fclose(fc);
     }
     /* Export MapFab-ready .fab tilemap */
-    FILE *fm = fopen("sdmc:/nesfab/level_map.fab", "w");
+    FILE *fm = fopen(map_p, "w");
     if (fm) {
         fprintf(fm, "data /map\n    [] level_tiles\n");
         for (int y = 0; y < MAP_H; y++) {
@@ -263,7 +268,41 @@ static void export_chr_and_map(void) {
         }
         fclose(fm);
     }
-    snprintf(g_status, sizeof(g_status), "Exported sdmc:/nesfab/tiles.chr & level_map.fab");
+    snprintf(g_status, sizeof(g_status), "Saved tiles.chr & level_map.fab to %s", g_proj_dir);
+}
+
+static void create_new_project(const char *name) {
+    mkdir("sdmc:/nesfab", 0777);
+    char pdir[512], cfg[600], fab[600];
+    snprintf(pdir, sizeof(pdir), "sdmc:/nesfab/%s", name);
+    mkdir(pdir, 0777);
+    snprintf(g_proj_dir, sizeof(g_proj_dir), "%s", pdir);
+    snprintf(g_cur_dir, sizeof(g_cur_dir), "%s", pdir);
+
+    snprintf(cfg, sizeof(cfg), "%s/%s.cfg", pdir, name);
+    FILE *fc = fopen(cfg, "w");
+    if (fc) {
+        fprintf(fc, "mapper = NROM\noutput = %s.nes\ninput = main.fab\n", name);
+        fclose(fc);
+    }
+    snprintf(fab, sizeof(fab), "%s/main.fab", pdir);
+    FILE *ff = fopen(fab, "w");
+    if (ff) {
+        fprintf(ff,
+            "fn main()\n"
+            "    palette = default_palette\n"
+            "    ppu_upload_palette()\n"
+            "    {PPUMASK}(PPUMASK_BG_ON | PPUMASK_NO_CLIP)\n"
+            "    {PPUCTRL}(PPUCTRL_NMI_ON)\n"
+            "    while true\n"
+            "        nmi\n");
+        fclose(ff);
+    }
+    export_chr_and_map();
+    load_code_file(fab);
+    refresh_dir(g_cur_dir, g_files, &g_file_count, MAX_FILES);
+    g_file_sel = 0;
+    snprintf(g_status, sizeof(g_status), "Created project '%s'!", name);
 }
 
 static void init_sample_chr(void) {
@@ -400,6 +439,7 @@ int main(int argc, char *argv[]) {
                 snprintf(full, sizeof(full), "%s/%s", g_cur_dir, g_files[g_file_sel].name);
                 if (g_files[g_file_sel].is_dir) {
                     snprintf(g_cur_dir, sizeof(g_cur_dir), "%s", full);
+                    snprintf(g_proj_dir, sizeof(g_proj_dir), "%s", full);
                     refresh_dir(g_cur_dir, g_files, &g_file_count, MAX_FILES);
                     g_file_sel = 0;
                 } else {
@@ -407,6 +447,15 @@ int main(int argc, char *argv[]) {
                     if (fl > 4 && strcasecmp(full + fl - 4, ".nes") == 0) {
                         if (nes_emu_load(full)) g_emu_running = true;
                         else snprintf(g_status, sizeof(g_status), "Failed to load %s", full);
+                    } else if (fl > 4 && strcasecmp(full + fl - 4, ".cfg") == 0) {
+                        char nes_out[512] = {0}, err[256] = {0};
+                        draw_loading_frame(&fb, g_files[g_file_sel].name, 1);
+                        if (nesfab_compile_cfg(full, nes_out, sizeof(nes_out), err, sizeof(err))) {
+                            snprintf(g_status, sizeof(g_status), "Compiled %s!", nes_out);
+                            if (nes_emu_load(nes_out)) g_emu_running = true;
+                        } else {
+                            snprintf(g_status, sizeof(g_status), "Compile err: %.100s", err);
+                        }
                     } else {
                         load_code_file(full);
                         tab = TAB_CODE;
@@ -425,11 +474,9 @@ int main(int argc, char *argv[]) {
             }
             if (kDown & HidNpadButton_Y) {
                 char name[64];
-                if (prompt_kbd("New folder name", "project", name, sizeof(name)) && name[0]) {
-                    char full[600];
-                    snprintf(full, sizeof(full), "%s/%s", g_cur_dir, name);
-                    mkdir(full, 0777);
-                    refresh_dir(g_cur_dir, g_files, &g_file_count, MAX_FILES);
+                if (prompt_kbd("New NESFab Project Name", "my_game", name, sizeof(name)) && name[0]) {
+                    create_new_project(name);
+                    tab = TAB_CODE;
                 }
             }
             if (kDown & HidNpadButton_Minus && g_file_count > 0 && !g_files[g_file_sel].is_dir) {
@@ -585,7 +632,7 @@ int main(int argc, char *argv[]) {
                 font_draw(&cv, 36, ry + 8, g_files[idx].is_dir ? "[DIR]" : "[FILE]", 18, g_files[idx].is_dir ? RGBA8(80, 200, 255, 255) : RGBA8(130, 230, 160, 255));
                 font_draw(&cv, 120, ry + 8, g_files[idx].name, 20, RGBA8(235, 240, 250, 255));
             }
-            font_draw(&cv, 28, 676, "A: Open  B: Up  X: New .fab (Kbd)  Y: New Dir  -: Delete  L/R: Tab", 18, RGBA8(140, 155, 185, 255));
+            font_draw(&cv, 28, 676, "A: Open/Compile .cfg  B: Up  X: New .fab  Y: New Project  -: Del  L/R: Tab", 18, RGBA8(140, 155, 185, 255));
         } else if (tab == TAB_CODE) {
             char hdr[160];
             snprintf(hdr, sizeof(hdr), "%s %s", g_open_file, g_code_dirty ? "[Modified]" : "");

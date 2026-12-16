@@ -54,3 +54,4 @@ This produces `NESFabNSE.nro` (with `romfs/` embedded).
 - **QuickNES** (`libretro/QuickNES_Core`) for the NES emulation core
 - **NESFab** (`pubby/nesfab`) for the bundled examples and standard library
 - **stb_truetype** for font rendering
+

@@ -97,3 +97,4 @@ void nes_emu_step(uint32_t joy1, uint32_t *fb_out, int stride_px, int16_t *stere
         *out_frames = (int)n;
     }
 }
+
