@@ -1,0 +1,10 @@
+build/
+build_nsp/
+*.elf
+*.nacp
+*.nro
+*.nsp
+*.map
+*.o
+*.d
+.DS_Store
